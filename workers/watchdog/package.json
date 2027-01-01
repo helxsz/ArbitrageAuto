@@ -1,0 +1,7 @@
+{
+  "name": "@arb/worker-watchdog",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": { "dev": "tsx src/index.ts" },
+  "devDependencies": { "tsx": "^4.19.0", "typescript": "^5.7.0" }
+}

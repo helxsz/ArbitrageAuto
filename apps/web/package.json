@@ -1,0 +1,9 @@
+{
+  "name": "@arb/web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "echo 'Next.js app placeholder — run create-next-app when ready'",
+    "build": "echo skip"
+  }
+}

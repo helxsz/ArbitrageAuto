@@ -1,0 +1,12 @@
+{
+  "name": "@arb/worker-collector",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": { "dev": "tsx src/index.ts" },
+  "dependencies": {
+    "@arb/adapters": "workspace:*",
+    "@arb/config": "workspace:*",
+    "@arb/shared": "workspace:*"
+  },
+  "devDependencies": { "tsx": "^4.19.0", "typescript": "^5.7.0" }
+}
