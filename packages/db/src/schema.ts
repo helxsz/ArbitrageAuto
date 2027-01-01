@@ -8,6 +8,7 @@ import {
   uuid,
   index,
   uniqueIndex,
+  integer,
 } from 'drizzle-orm/pg-core';
 
 export const venues = pgTable('venues', {
@@ -107,14 +108,50 @@ export const events = pgTable('events', {
   createdAt: timestamp('created_at').defaultNow(),
 });
 
-export const outbox = pgTable('outbox', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  topic: text('topic').notNull(),
-  key: text('key'),
-  payload: jsonb('payload').notNull(),
-  createdAt: timestamp('created_at').defaultNow(),
-  publishedAt: timestamp('published_at'),
-});
+/**
+ * Transactional Outbox
+ * Write business state + outbox row in the SAME transaction.
+ * Publisher polls unpublished rows and publishes to Redis Streams.
+ */
+export const outbox = pgTable(
+  'outbox',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    msgId: text('msg_id').notNull().unique(),
+    topic: text('topic').notNull(),
+    key: text('key').notNull(),
+    seq: integer('seq').notNull().default(0),
+    schemaVer: integer('schema_ver').notNull().default(1),
+    producer: text('producer').notNull(),
+    epoch: integer('epoch').notNull().default(0),
+    correlationId: text('correlation_id'),
+    causationId: text('causation_id'),
+    payload: jsonb('payload').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    publishedAt: timestamp('published_at'),
+    attempts: integer('attempts').notNull().default(0),
+    lastError: text('last_error'),
+  },
+  (t) => ({
+    unpublishedIdx: index('outbox_unpublished_idx').on(t.publishedAt, t.createdAt),
+    topicKeyIdx: index('outbox_topic_key_idx').on(t.topic, t.key),
+  }),
+);
+
+/** Idempotency store for consumers */
+export const processedMessages = pgTable(
+  'processed_messages',
+  {
+    msgId: text('msg_id').primaryKey(),
+    topic: text('topic').notNull(),
+    key: text('key').notNull(),
+    processedAt: timestamp('processed_at').defaultNow().notNull(),
+    consumer: text('consumer').notNull(),
+  },
+  (t) => ({
+    topicKeyIdx: index('processed_messages_topic_key_idx').on(t.topic, t.key),
+  }),
+);
 
 export const exposureReservations = pgTable('exposure_reservations', {
   id: text('id').primaryKey(),
