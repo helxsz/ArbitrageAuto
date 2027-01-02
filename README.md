@@ -1,47 +1,49 @@
 # ArbitrageAuto
 
-永续 DEX 套利自动化系统 (Perpetual DEX Arbitrage Automation System)
+Perpetual funding-rate arbitrage system (Hyperliquid + Binance), **shadow-first**.
 
-- **Tech Stack**: TypeScript + Hono + PostgreSQL (Drizzle) + Redis Streams + Next.js
-- **First Phase**: Funding Rate Arbitrage (Hyperliquid + Binance), BTC / ETH, **Shadow mode by default**
-- **Architecture**: Aligned with design document v3.4
+## Stack
 
-## Key Principles
+- TypeScript monorepo (pnpm workspaces)
+- Hono API, Postgres + Drizzle, Redis Streams
+- Default mode: **shadow** (no real orders)
 
-1. Strategy layer only produces `ArbitrageIntent`
-2. Signer is an independent process and never blind-signs
-3. State machines for Order / PositionGroup / Venue
-4. Risk gate + exposure reservation between Intent → Order
-5. Holdings truth source = exchange; internal history = Postgres append-only events
-6. Any UNKNOWN state only allows query + reduce
+## Packages
 
-## Monorepo Structure
+| Package | Role |
+|---------|------|
+| `domain` | Entities, state machines, §13.2 formulas |
+| `db` | Drizzle schema + migration SQL |
+| `messaging` | Outbox + PartitionedConsumer |
+| `adapters` | HL/BN read APIs |
+| `strategy` / `risk` / `oms` / `order-tracker` | Core trading path |
+| `execution-gateway` | Sign → place (blocked in shadow) |
+| `account` / `signer` / `notifier` | Account, keys, alerts |
+| `config` / `redis` / `shared` | Infra |
 
-```
-apps/
-  api/          # Hono core
-  web/          # Next.js dashboard
-packages/
-  domain/       # entities + state machines + formulas
-  db/           # Drizzle schema
-  redis/
-  adapters/     # Hyperliquid + Binance (official SDK based)
-  strategy/
-  risk/
-  signer/       # isolated
-  shared/
-workers/
-  collector/
-  scanner/
-  reconciler/
-  notifier/
-  watchdog/
-docs/
-```
-
-## Quick Start (WIP)
+## Workers
 
 ```bash
-pnpm install
-pnpm dev
+pnpm --filter @arb/worker-collector dev
+pnpm --filter @arb/worker-scanner dev
+pnpm --filter @arb/worker-shadow-pipeline dev   # SHADOW_BOOTSTRAP_RISK=1 for APPROVE
+pnpm --filter @arb/worker-oms dev
+pnpm --filter @arb/worker-reconcile dev
+pnpm --filter @arb/api dev
 ```
+
+Requires Redis + Postgres. Apply schema:
+
+```bash
+psql "$DATABASE_URL" -f packages/db/drizzle/0000_initial.sql
+```
+
+## Docs
+
+See `docs/` for architecture, topics, modules, OMS, outbox flows, etc.
+
+## Safety
+
+- Shadow by default; live switch not enabled in API
+- UNKNOWN orders never auto re-place
+- Signer + Watchdog must be isolated in production
