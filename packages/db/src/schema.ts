@@ -38,8 +38,23 @@ export const riskVerdicts = pgTable('risk_verdicts', {
   riskSignature: text('risk_signature').notNull(),
   rulesResult: jsonb('rules_result').notNull(),
   exposureReservationId: text('exposure_reservation_id'),
+  decision: text('decision').notNull().default('REJECT'),
   createdAt: timestamp('created_at').defaultNow(),
 });
+
+export const shadowRecords = pgTable(
+  'shadow_records',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    intentId: text('intent_id').notNull(),
+    symbol: text('symbol').notNull(),
+    payload: jsonb('payload').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => ({
+    intentIdx: index('shadow_records_intent_idx').on(t.intentId),
+  }),
+);
 
 export const orders = pgTable(
   'orders',
@@ -108,11 +123,6 @@ export const events = pgTable('events', {
   createdAt: timestamp('created_at').defaultNow(),
 });
 
-/**
- * Transactional Outbox
- * Write business state + outbox row in the SAME transaction.
- * Publisher polls unpublished rows and publishes to Redis Streams.
- */
 export const outbox = pgTable(
   'outbox',
   {
@@ -138,7 +148,6 @@ export const outbox = pgTable(
   }),
 );
 
-/** Idempotency store for consumers */
 export const processedMessages = pgTable(
   'processed_messages',
   {
@@ -160,4 +169,14 @@ export const exposureReservations = pgTable('exposure_reservations', {
   status: text('status').notNull().default('active'),
   createdAt: timestamp('created_at').defaultNow(),
   releasedAt: timestamp('released_at'),
+});
+
+/** Persisted risk control plane */
+export const riskControlState = pgTable('risk_control_state', {
+  id: text('id').primaryKey(), // 'killswitch' | venue id
+  kind: text('kind').notNull(), // killswitch | venue
+  value: text('value').notNull(),
+  reason: text('reason'),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  payload: jsonb('payload'),
 });

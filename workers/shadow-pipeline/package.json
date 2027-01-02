@@ -8,11 +8,14 @@
   },
   "dependencies": {
     "@arb/config": "workspace:*",
+    "@arb/db": "workspace:*",
     "@arb/domain": "workspace:*",
+    "@arb/messaging": "workspace:*",
     "@arb/redis": "workspace:*",
     "@arb/risk": "workspace:*",
     "@arb/shared": "workspace:*",
     "@arb/strategy": "workspace:*",
+    "drizzle-orm": "^0.38.0",
     "ioredis": "^5.4.0"
   },
   "devDependencies": {
