@@ -2,7 +2,10 @@ import type { VenueAdapter } from '@arb/adapters';
 import type { VenueId } from '@arb/domain';
 import type { OrderTracker } from '@arb/order-tracker';
 import type { SignerService } from '@arb/signer';
-import { VenueRateLimiter } from './rate-limiter';
+import {
+  DistributedRateLimiter,
+} from './distributed-rate-limiter';
+import { VenueGate } from './venue-gate';
 import type {
   GatewayCancelOutcome,
   GatewayCancelRequest,
@@ -14,33 +17,53 @@ export interface ExecutionGatewayOptions {
   adapters: Partial<Record<VenueId, VenueAdapter>>;
   signer: SignerService;
   tracker?: OrderTracker;
-  /** When true, place/cancel always short-circuit */
+  rateLimiter: DistributedRateLimiter;
+  venueGate?: VenueGate;
   forceShadow?: boolean;
 }
 
 /**
- * Execution Gateway
- * - Shadow: never calls adapter.place / signer for opens
- * - Live: rate-limit → sign → adapter.place; unknown on timeout path
- * - Does not decide strategy; OMS drives it in-process (not via bus)
+ * Execution Gateway with distributed rate limits + venue gate.
  */
 export class ExecutionGateway {
-  private readonly limiter = new VenueRateLimiter();
   private readonly adapters: Partial<Record<VenueId, VenueAdapter>>;
   private readonly signer: SignerService;
   private readonly tracker?: OrderTracker;
+  private readonly limiter: DistributedRateLimiter;
+  private readonly gate: VenueGate;
   private readonly forceShadow: boolean;
 
   constructor(opts: ExecutionGatewayOptions) {
     this.adapters = opts.adapters;
     this.signer = opts.signer;
     this.tracker = opts.tracker;
+    this.limiter = opts.rateLimiter;
+    this.gate = opts.venueGate ?? new VenueGate(opts.rateLimiter);
     this.forceShadow = opts.forceShadow ?? false;
+  }
+
+  get venueGate(): VenueGate {
+    return this.gate;
   }
 
   async place(req: GatewayPlaceRequest): Promise<GatewayPlaceOutcome> {
     if (this.forceShadow || req.mode === 'shadow') {
       return { ok: false, status: 'shadow_skipped', reason: 'SHADOW_MODE' };
+    }
+
+    if (!req.reduceOnly && !this.gate.allowsOpen(req.venue)) {
+      return {
+        ok: false,
+        status: 'rejected',
+        reason: `VENUE_${this.gate.getStatus(req.venue)}`,
+      };
+    }
+    if (req.reduceOnly && !this.gate.allowsReduce(req.venue)) {
+      return {
+        ok: false,
+        status: 'rejected',
+        reason: `VENUE_${this.gate.getStatus(req.venue)}`,
+      };
     }
 
     if (!req.reduceOnly) {
@@ -53,21 +76,28 @@ export class ExecutionGateway {
     }
 
     if (this.tracker && !req.reduceOnly) {
-      if (!this.tracker.canSubmitOpen(req.clientOrderId)) {
-        // allow first submit if registered local
-        const tracked = this.tracker.get(req.clientOrderId);
-        if (!tracked || tracked.phase !== 'local') {
-          return {
-            ok: false,
-            status: 'rejected',
-            reason: 'TRACKER_BLOCK_OPEN',
-          };
+      const tracked = this.tracker.get(req.clientOrderId);
+      if (!tracked || tracked.phase !== 'local') {
+        if (!this.tracker.canSubmitOpen(req.clientOrderId)) {
+          return { ok: false, status: 'rejected', reason: 'TRACKER_BLOCK_OPEN' };
         }
       }
     }
 
-    if (!this.limiter.tryTake(req.venue)) {
-      return { ok: false, status: 'rejected', reason: 'RATE_LIMITED' };
+    const action = DistributedRateLimiter.actionFor({
+      op: 'place',
+      reduceOnly: req.reduceOnly,
+    });
+    const rl = await this.limiter.tryTake({
+      venue: req.venue,
+      action,
+    });
+    if (!rl.allowed) {
+      return {
+        ok: false,
+        status: 'rejected',
+        reason: rl.reason ?? 'RATE_LIMITED',
+      };
     }
 
     const adapter = this.adapters[req.venue];
@@ -113,6 +143,8 @@ export class ExecutionGateway {
         signedPayload: sign.signedPayload,
       });
 
+      this.limiter.onExchangeOk(req.venue, action);
+
       if (result.status === 'submitted') {
         this.tracker?.markSubmitted(req.clientOrderId, result.rawExchangeId);
         return {
@@ -122,8 +154,15 @@ export class ExecutionGateway {
         };
       }
       if (result.status === 'unknown') {
-        this.tracker?.markUnknown(req.clientOrderId, result.message ?? 'adapter_unknown');
-        return { ok: false, status: 'unknown', reason: result.message ?? 'UNKNOWN' };
+        this.tracker?.markUnknown(
+          req.clientOrderId,
+          result.message ?? 'adapter_unknown',
+        );
+        return {
+          ok: false,
+          status: 'unknown',
+          reason: result.message ?? 'UNKNOWN',
+        };
       }
       return {
         ok: false,
@@ -131,15 +170,15 @@ export class ExecutionGateway {
         reason: result.message ?? 'REJECTED',
       };
     } catch (err: any) {
-      this.tracker?.markUnknown(
-        req.clientOrderId,
-        err?.message ?? 'place_exception',
-      );
-      return {
-        ok: false,
-        status: 'unknown',
-        reason: err?.message ?? 'PLACE_EXCEPTION',
-      };
+      const msg = String(err?.message ?? err);
+      if (/\b429\b|\b418\b|rate.?limit/i.test(msg)) {
+        this.gate.on429(req.venue, action, {
+          degradeVenue: true,
+          retryAfterMs: 60_000,
+        });
+      }
+      this.tracker?.markUnknown(req.clientOrderId, msg);
+      return { ok: false, status: 'unknown', reason: msg };
     }
   }
 
@@ -148,17 +187,34 @@ export class ExecutionGateway {
       return { ok: false, status: 'shadow_skipped', reason: 'SHADOW_MODE' };
     }
 
+    if (!this.gate.allowsReduce(req.venue)) {
+      return {
+        ok: false,
+        status: 'rejected',
+        reason: `VENUE_${this.gate.getStatus(req.venue)}`,
+      };
+    }
+
+    const rl = await this.limiter.tryTake({
+      venue: req.venue,
+      action: 'cancel',
+    });
+    if (!rl.allowed) {
+      return {
+        ok: false,
+        status: 'rejected',
+        reason: rl.reason ?? 'RATE_LIMITED',
+      };
+    }
+
     const adapter = this.adapters[req.venue];
     if (!adapter) {
       return { ok: false, status: 'rejected', reason: 'NO_ADAPTER' };
     }
 
-    if (!this.limiter.tryTake(req.venue)) {
-      return { ok: false, status: 'rejected', reason: 'RATE_LIMITED' };
-    }
-
     try {
       const result = await adapter.cancel(req.clientOrderId);
+      this.limiter.onExchangeOk(req.venue, 'cancel');
       if (result.status === 'cancelled') {
         this.tracker?.markTerminal(req.clientOrderId, 'CANCELLED');
         return { ok: true, status: 'cancelled' };
@@ -169,15 +225,12 @@ export class ExecutionGateway {
       }
       return { ok: false, status: 'rejected', reason: 'NOT_FOUND' };
     } catch (err: any) {
-      this.tracker?.markUnknown(
-        req.clientOrderId,
-        err?.message ?? 'cancel_exception',
-      );
-      return {
-        ok: false,
-        status: 'unknown',
-        reason: err?.message ?? 'CANCEL_EXCEPTION',
-      };
+      const msg = String(err?.message ?? err);
+      if (/\b429\b|\b418\b|rate.?limit/i.test(msg)) {
+        this.gate.on429(req.venue, 'cancel', { retryAfterMs: 30_000 });
+      }
+      this.tracker?.markUnknown(req.clientOrderId, msg);
+      return { ok: false, status: 'unknown', reason: msg };
     }
   }
 }

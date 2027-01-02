@@ -9,7 +9,8 @@
     "@arb/adapters": "workspace:*",
     "@arb/domain": "workspace:*",
     "@arb/order-tracker": "workspace:*",
-    "@arb/signer": "workspace:*"
+    "@arb/signer": "workspace:*",
+    "ioredis": "^5.4.0"
   },
   "devDependencies": {
     "typescript": "^5.7.0",
