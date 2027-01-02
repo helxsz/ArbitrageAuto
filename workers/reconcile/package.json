@@ -1,0 +1,26 @@
+{
+  "name": "@arb/worker-reconcile",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "start": "tsx src/index.ts"
+  },
+  "dependencies": {
+    "@arb/adapters": "workspace:*",
+    "@arb/config": "workspace:*",
+    "@arb/db": "workspace:*",
+    "@arb/domain": "workspace:*",
+    "@arb/messaging": "workspace:*",
+    "@arb/order-tracker": "workspace:*",
+    "@arb/redis": "workspace:*",
+    "@arb/shared": "workspace:*",
+    "drizzle-orm": "^0.38.0",
+    "ioredis": "^5.4.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "@types/node": "^22.0.0"
+  }
+}
