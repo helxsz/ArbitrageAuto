@@ -23,15 +23,13 @@ const redis = createRedis(config.redisUrl);
 const pub = new TelemetryPublisher(redis, 'collector');
 
 const adapters: VenueAdapter[] = [
-  new HyperliquidAdapter({ infoUrl: config.hyperliquid?.baseUrl ? undefined : undefined }),
-  new BinanceAdapter({ baseUrl: config.binance?.baseUrl }),
+  new HyperliquidAdapter({
+    infoUrl: process.env.HL_INFO_URL ?? 'https://api.hyperliquid.xyz/info',
+  }),
+  new BinanceAdapter({
+    baseUrl: process.env.BINANCE_BASE_URL ?? config.binance?.baseUrl,
+  }),
 ];
-
-// Fix HL base: HyperliquidAdapter uses info endpoint path; config has api root
-// Override if needed via env
-if (process.env.HL_INFO_URL) {
-  adapters[0] = new HyperliquidAdapter({ infoUrl: process.env.HL_INFO_URL });
-}
 
 let running = true;
 const lastOk = new Map<string, number>(); // venue:symbol:kind -> ts
