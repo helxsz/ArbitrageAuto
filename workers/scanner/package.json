@@ -2,12 +2,21 @@
   "name": "@arb/worker-scanner",
   "version": "0.1.0",
   "private": true,
-  "scripts": { "dev": "tsx src/index.ts" },
-  "dependencies": {
-    "@arb/domain": "workspace:*",
-    "@arb/strategy": "workspace:*",
-    "@arb/config": "workspace:*",
-    "@arb/shared": "workspace:*"
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "start": "tsx src/index.ts"
   },
-  "devDependencies": { "tsx": "^4.19.0", "typescript": "^5.7.0" }
+  "dependencies": {
+    "@arb/config": "workspace:*",
+    "@arb/domain": "workspace:*",
+    "@arb/redis": "workspace:*",
+    "@arb/shared": "workspace:*",
+    "@arb/strategy": "workspace:*",
+    "ioredis": "^5.4.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "@types/node": "^22.0.0"
+  }
 }
