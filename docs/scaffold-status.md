@@ -3,21 +3,19 @@
 | Package / App | Status | Notes |
 |---------------|--------|-------|
 | packages/domain | ✅ | entities, state-machines, formulas |
-| packages/db | ✅ | schema + 0000_initial.sql |
+| packages/db | ✅ | schema + migration SQL |
 | packages/shared | ✅ | TOPICS, BusMessage |
 | packages/messaging | ✅ | outbox + consumer |
-| packages/adapters | ✅ | getSpecs/Funding/Book; place/query stub |
+| packages/adapters | ✅ | read APIs; place/query stub |
 | packages/strategy | ✅ | FundingRateStrategy |
 | packages/risk | ✅ | rules + engine |
-| packages/signer | ✅ | shadow reject + verdict checks |
-| packages/oms | ✅ | shadow orchestrator/executor |
-| packages/order-tracker | ✅ | full tracker + smoke |
-| packages/execution-gateway | ✅ | shadow short-circuit + live path stub |
-| packages/account | ✅ | inventory + service skeleton |
-| packages/notifier | ✅ | stdout + dedupe |
-| packages/redis / config | ✅ | |
-| apps/api | ✅ | dashboard endpoints |
-| apps/web | ⏳ | placeholder |
-| workers/* | ✅ | collector, scanner, shadow, oms, reconcile, watchdog |
+| packages/signer | ✅ | shadow + verdict checks |
+| packages/oms | ✅ | shadow orchestrator |
+| packages/order-tracker | ✅ | full tracker |
+| packages/execution-gateway | ✅ | Redis Lua rate limit + venue gate |
+| packages/account / notifier | ✅ | skeletons |
+| apps/api | ✅ | dashboard + **manual confirm** |
+| apps/web | ✅ | Next.js phase-1 board |
+| workers/* | ✅ | collector…reconcile |
 
-Next: web UI, adapter queryByClientId/place, authenticated account pulls.
+Next candidates: adapter queryByClientId, live path behind explicit flag, richer UI.

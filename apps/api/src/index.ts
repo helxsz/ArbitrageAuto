@@ -14,6 +14,7 @@ import {
 } from '@arb/db';
 import { createRedis } from '@arb/redis';
 import { TOPICS } from '@arb/shared';
+import { applyManualConfirm } from './confirm';
 
 const config = loadConfig();
 const db = createDb(config.databaseUrl);
@@ -52,7 +53,6 @@ app.post('/api/mode', async (c) => {
   );
 });
 
-/** Recent opportunities from Redis Stream (T-class, best-effort) */
 app.get('/api/opportunities', async (c) => {
   const limit = Math.min(Number(c.req.query('limit') ?? 50), 200);
   try {
@@ -78,21 +78,18 @@ app.get('/api/opportunities', async (c) => {
     });
     return c.json({ items, mode: config.mode });
   } catch (err: any) {
-    return c.json({ items: [], error: err?.message ?? String(err), mode: config.mode });
+    return c.json({
+      items: [],
+      error: err?.message ?? String(err),
+      mode: config.mode,
+    });
   }
 });
 
-/** Shadow records from Postgres */
 app.get('/api/shadow-records', async (c) => {
   const limit = Math.min(Number(c.req.query('limit') ?? 50), 200);
   const symbol = c.req.query('symbol');
   try {
-    const q = db
-      .select()
-      .from(shadowRecords)
-      .orderBy(desc(shadowRecords.createdAt))
-      .limit(limit);
-
     const rows = symbol
       ? await db
           .select()
@@ -100,7 +97,11 @@ app.get('/api/shadow-records', async (c) => {
           .where(eq(shadowRecords.symbol, symbol.toUpperCase()))
           .orderBy(desc(shadowRecords.createdAt))
           .limit(limit)
-      : await q;
+      : await db
+          .select()
+          .from(shadowRecords)
+          .orderBy(desc(shadowRecords.createdAt))
+          .limit(limit);
 
     return c.json({
       items: rows.map((r) => ({
@@ -117,7 +118,6 @@ app.get('/api/shadow-records', async (c) => {
   }
 });
 
-/** Intents */
 app.get('/api/intents', async (c) => {
   const limit = Math.min(Number(c.req.query('limit') ?? 50), 200);
   try {
@@ -160,7 +160,90 @@ app.get('/api/intents/:intentId', async (c) => {
   }
 });
 
-/** Risk control plane */
+/**
+ * Manual confirm / reject (phase-1: audit only in shadow)
+ * POST /api/intents/:intentId/confirm
+ * body: { decision: 'CONFIRM' | 'REJECT', operator: string, note?: string }
+ */
+app.post('/api/intents/:intentId/confirm', async (c) => {
+  const intentId = c.req.param('intentId');
+  let body: {
+    decision?: string;
+    operator?: string;
+    note?: string;
+  };
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'INVALID_JSON' }, 400);
+  }
+
+  const decision = body.decision?.toUpperCase();
+  if (decision !== 'CONFIRM' && decision !== 'REJECT') {
+    return c.json({ error: 'decision must be CONFIRM or REJECT' }, 400);
+  }
+  if (!body.operator || body.operator.trim().length < 1) {
+    return c.json({ error: 'operator required' }, 400);
+  }
+
+  try {
+    const result = await applyManualConfirm(db as any, {
+      intentId,
+      decision: decision as 'CONFIRM' | 'REJECT',
+      operator: body.operator.trim(),
+      note: body.note,
+    });
+    if (!result.ok) {
+      return c.json(result, 400);
+    }
+    return c.json(result);
+  } catch (err: any) {
+    return c.json({ error: err?.message ?? String(err) }, 500);
+  }
+});
+
+/** Pending APPROVE intents without manual_confirm yet */
+app.get('/api/confirm-queue', async (c) => {
+  try {
+    const approved = await db
+      .select()
+      .from(riskVerdicts)
+      .where(eq(riskVerdicts.decision, 'APPROVE'))
+      .orderBy(desc(riskVerdicts.createdAt))
+      .limit(100);
+
+    const items = [];
+    for (const v of approved) {
+      if (v.validUntil && v.validUntil.getTime() < Date.now()) continue;
+      const [shadow] = await db
+        .select()
+        .from(shadowRecords)
+        .where(eq(shadowRecords.intentId, v.intentId))
+        .limit(1);
+      const payload = (shadow?.payload as Record<string, unknown>) ?? {};
+      if (payload.manual_confirm) continue;
+
+      const [intent] = await db
+        .select()
+        .from(arbitrageIntents)
+        .where(eq(arbitrageIntents.intentId, v.intentId))
+        .limit(1);
+
+      items.push({
+        intent_id: v.intentId,
+        verdict_id: v.verdictId,
+        symbol: intent?.symbol,
+        valid_until: v.validUntil,
+        intent,
+        verdict: v,
+      });
+    }
+    return c.json({ items, mode: config.mode });
+  } catch (err: any) {
+    return c.json({ items: [], error: err?.message ?? String(err) }, 500);
+  }
+});
+
 app.get('/api/risk/state', async (c) => {
   try {
     const rows = await db.select().from(riskControlState);
@@ -187,7 +270,6 @@ app.get('/api/risk/state', async (c) => {
   }
 });
 
-/** Recent verdicts */
 app.get('/api/risk/verdicts', async (c) => {
   const limit = Math.min(Number(c.req.query('limit') ?? 50), 200);
   try {
@@ -202,7 +284,6 @@ app.get('/api/risk/verdicts', async (c) => {
   }
 });
 
-/** Active exposure reservations */
 app.get('/api/risk/reservations', async (c) => {
   try {
     const rows = await db
@@ -215,7 +296,6 @@ app.get('/api/risk/reservations', async (c) => {
   }
 });
 
-/** Position groups (empty in pure shadow until OMS writes) */
 app.get('/api/positions', async (c) => {
   try {
     const rows = await db
@@ -233,11 +313,14 @@ app.get('/api/positions', async (c) => {
       mode: config.mode,
     });
   } catch (err: any) {
-    return c.json({ items: [], net_delta: 0, error: err?.message ?? String(err) });
+    return c.json({
+      items: [],
+      net_delta: 0,
+      error: err?.message ?? String(err),
+    });
   }
 });
 
-/** Dashboard aggregate for phase-1 board */
 app.get('/api/dashboard', async (c) => {
   try {
     const [shadowCount] = await db
