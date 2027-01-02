@@ -6,7 +6,8 @@
   "types": "./src/index.ts",
   "scripts": {
     "build": "tsc --noEmit",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "smoke": "tsx src/smoke.ts"
   },
   "dependencies": {
     "@arb/domain": "workspace:*",
@@ -14,6 +15,7 @@
   },
   "devDependencies": {
     "typescript": "^5.7.0",
+    "tsx": "^4.19.0",
     "@types/node": "^22.0.0"
   }
 }

@@ -1,44 +1,50 @@
-# Order Tracker
+# Order Tracker (full)
 
-Tracks local / in-flight / terminal / **UNKNOWN** orders.
-
-## Hard rules
-
-1. **Not found on venue after submit → `UNKNOWN`**
-2. **Never auto re-place** the same `client_order_id`
-3. New attempt → new id via `deriveClientOrderId(intent, leg, attempt+1)`
-4. `UNKNOWN` only allows query (and upstream reduce-only), not opens
-
-## client_order_id
+## Lifecycle
 
 ```text
-{intentId_hex16}-L{legIndex}-A{attempt}
+registerLocal (NEW/local)
+    → markSubmitted (SUBMITTED/in_flight)
+        → applyFill / markPartial (PARTIAL)
+        → markTerminal FILLED|CANCELLED|REJECTED
+        → markUnknown + reconcile (UNKNOWN ↔ inquiry)
 ```
 
-## API (package)
+## Hard policy
+
+| Rule | Implementation |
+|------|----------------|
+| No auto re-place | `allowsAutoReplace()` always `false` |
+| New attempt | `nextAttemptId` / new `deriveClientOrderId` |
+| Lost submit | `markUnknown` → `reconcile` only |
+| Open submit gate | `canSubmitOpen` only when `local`+`NEW` |
+| Reduce-only | `canReduceOnly` true unless REJECTED/CANCELLED |
+
+## API
 
 ```ts
-const tracker = new OrderTracker(queryPort);
+const port = new InMemoryQueryPort(); // or adapter-backed QueryPort
+const tracker = new OrderTracker(port, {
+  onChange: (order, reason) => { /* persist / outbox */ },
+});
 
-const local = tracker.registerLocal({ intentId, groupId, venue, legIndex: 0, attempt: 0 });
-tracker.markSubmitted(local.clientOrderId);
-// on timeout:
-tracker.markUnknown(local.clientOrderId, 'submit_timeout');
-await tracker.reconcile(local.clientOrderId);
-// allowsAutoReplace → always false for policy safety
+const o = tracker.registerLocal({ intentId, groupId, venue, legIndex: 0, attempt: 0, qty: '1' });
+tracker.markSubmitted(o.clientOrderId);
+tracker.markUnknown(o.clientOrderId, 'timeout');
+await tracker.reconcile(o.clientOrderId);
+await tracker.reconcileDue();
 ```
 
-## Phases
+## Files
 
-| Phase | Meaning |
-|-------|--------|
-| `local` | DB only, not submitted |
-| `in_flight` | Submitted, waiting |
-| `terminal` | FILLED / CANCELLED / REJECTED |
-| `unknown` | Needs inquiry; no auto replace |
+- `tracker.ts` — core state machine
+- `client-order-id.ts` — id derive/parse
+- `map-status.ts` — venue status mapping
+- `in-memory-query-port.ts` — test double
+- `types.ts` — TrackedOrder, QueryPort, listeners
 
-## Integration
+## Smoke
 
-- Live OMS executor will call `registerLocal` → gateway → `markSubmitted` / `markUnknown`
-- Shadow OMS does not create real tracked opens (simulated group only)
-- Worker loop (future): `listUnknownDue()` → `reconcile()` on interval
+```bash
+pnpm --filter @arb/order-tracker smoke
+```

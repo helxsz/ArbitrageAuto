@@ -1,7 +1,6 @@
 /**
- * Deterministic client_order_id derivation.
- * Format: {intentId short}-{legIndex}-{attempt}
- * Must be unique per venue submit; never reuse for a different payload.
+ * Deterministic client_order_id.
+ * {intentId_hex16}-L{legIndex}-A{attempt}
  */
 export function deriveClientOrderId(
   intentId: string,
