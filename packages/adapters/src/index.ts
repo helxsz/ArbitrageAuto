@@ -1,3 +1,8 @@
 export * from './base';
+export * from './http';
 export { HyperliquidAdapter } from './hyperliquid';
-export { BinanceAdapter } from './binance';
+export {
+  BinanceAdapter,
+  toBinanceSymbol,
+  fromBinanceSymbol,
+} from './binance';
